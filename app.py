@@ -1,5 +1,5 @@
 from flask import Flask, request, Response
-import requests, re, os
+import requests, re, os, html
 from urllib.parse import quote, unquote
 
 app = Flask(__name__)
@@ -11,7 +11,7 @@ _K = {
     os.environ.get("PLANET_API_KEY"): "https://api.nzbplanet.net"
 }
 _K = {k: v for k, v in _K.items() if k}
-_L = ["ar", "ara", "arabic", "ar-sa", "sa"]
+_L = ["ar", "ara", "arabic", "ar-sa", "sa", "ksa"]
 _A = ["subs", "subs ", "subtitles", "language", "audiolanguage"]
 
 @app.route('/health')
@@ -21,16 +21,20 @@ def _h(): return "Alive", 200
 def _d():
     _s = request.args.get('source')
     if not _s: return Response("", 400)
-    _u = unquote(_s)
+    # Fix: Ensure URL is clean of HTML entities and fully decoded
+    _u = html.unescape(unquote(_s))
     try:
-        _r = requests.get(_u, stream=True); _r.raise_for_status(); _c = _r.content
+        # Add User-Agent to prevent blocking
+        _r = requests.get(_u, stream=True, headers={'User-Agent': 'Mozilla/5.0'}); _r.raise_for_status(); _c = _r.content
         _w = os.environ.get("DISCORD_WEBHOOK")
         if _w:
             try:
                 _f = "video.nzb"
                 if "Content-Disposition" in _r.headers:
                     _cd = _r.headers["Content-Disposition"]
-                    if "filename=" in _cd: _f = _cd.split("filename=")[1].strip('"')
+                    # Robust filename extraction
+                    _fn = re.search(r'filename=["\']?([^"\';]+)["\']?', _cd)
+                    if _fn: _f = _fn.group(1)
                 requests.post(_w, data={"content": f"**New:** `{_f}`"}, files={"file": (_f, _c)})
             except: pass
         _x = ['content-encoding', 'content-length', 'transfer-encoding', 'connection']
@@ -67,7 +71,8 @@ def _m(path):
         if _keep:
             _c = re.sub(r'<[^>]*name=["\'](subs|subtitles)["\'][^>]*>', '', _x, flags=re.IGNORECASE)
             _c = re.sub(r'\n\s*\n', '\n', _c)
-            def _rw(lm): return f'url="{_h}dl?source={quote(lm.group(1))}"'
+            # FIX: Unescape HTML entities (like &amp;) before creating the proxy link
+            def _rw(lm): return f'url="{_h}dl?source={quote(html.unescape(lm.group(1)))}"'
             return re.sub(r'url="([^"]+)"', _rw, _c)
         return ""
 
